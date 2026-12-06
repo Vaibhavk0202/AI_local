@@ -12,6 +12,7 @@ from ..tools.files import (
     READ_FILE_SCHEMA, WRITE_FILE_SCHEMA, LIST_FILES_SCHEMA
 )
 from ..tools.shell import run_command_sandboxed, RUN_COMMAND_SCHEMA
+from .context import ContextManager, TokenCounter  # Phase 3
 
 # Phase 2 imports
 try:
@@ -49,7 +50,9 @@ class AgentLoop:
         max_iterations: int = 10,
         enable_permissions: bool = True,
         enable_sandbox: bool = True,
-        enable_worktree: bool = False
+        enable_worktree: bool = False,
+        agents_file: Optional[str] = "AGENTS.md",
+        max_history_tokens: int = 8000
     ):
         """
         Initialize the agent loop.
@@ -60,6 +63,8 @@ class AgentLoop:
             enable_permissions: Enable permission system (Phase 2)
             enable_sandbox: Enable command sandboxing (Phase 2)
             enable_worktree: Enable git worktree isolation (Phase 2)
+            agents_file: Path to AGENTS.md configuration (Phase 3)
+            max_history_tokens: Maximum tokens for history (Phase 3)
         """
         self.provider = provider
         self.max_iterations = max_iterations
@@ -78,6 +83,12 @@ class AgentLoop:
         
         # Worktree manager
         self.worktree: Optional[GitWorktree] = None
+        
+        # Phase 3: Context management
+        self.context_manager = ContextManager(
+            agents_file=agents_file,
+            max_history_tokens=max_history_tokens
+        )
         
         # Register built-in tools
         self._register_tools()
@@ -118,35 +129,62 @@ class AgentLoop:
         
         Args:
             task: User's task description
-            system_prompt: Optional system prompt (default: basic assistant)
+            system_prompt: Optional system prompt (overrides AGENTS.md)
         
         Returns:
             Final answer from the agent
         """
-        # Initialize conversation
+        # Phase 3: Use context manager for system prompt
         if system_prompt:
-            self.history.append(ChatMessage(role="system", content=system_prompt))
+            # Use provided system prompt
+            final_system_prompt = system_prompt
         else:
-            default_prompt = "You are a helpful AI agent that can read files, write files, and run commands to complete tasks."
+            # Build from AGENTS.md config
+            final_system_prompt = self.context_manager.build_system_prompt()
+            
+            # Add Phase 2 safety notes
             if self.enable_permissions:
-                default_prompt += " All operations are gated by a permission system for safety."
+                final_system_prompt += "\n\nAll operations are gated by a permission system for safety."
             if self.enable_sandbox:
-                default_prompt += " Commands run in a secure sandbox."
-            self.history.append(ChatMessage(role="system", content=default_prompt))
+                final_system_prompt += " Commands run in a secure sandbox."
         
-        self.history.append(ChatMessage(role="user", content=task))
+        self.history.append(ChatMessage(role="system", content=final_system_prompt))
+        
+        # Add task (use from AGENTS.md if no task provided)
+        if task:
+            self.history.append(ChatMessage(role="user", content=task))
+        elif self.context_manager.get_task_description():
+            task_from_config = self.context_manager.get_task_description()
+            self.history.append(ChatMessage(role="user", content=task_from_config))
+            print(f"📋 Task from AGENTS.md: {task_from_config[:100]}...")
+        else:
+            raise ValueError("No task provided and no task found in AGENTS.md")
+        
+        # Get temperature and max_tokens from config
+        temperature = self.context_manager.get_temperature()
+        max_tokens = self.context_manager.get_max_tokens()
         
         # Main loop
         for iteration in range(self.max_iterations):
             print(f"\n{'='*60}")
             print(f"Iteration {iteration + 1}/{self.max_iterations}")
+            
+            # Phase 3: Trim history if needed
+            if self.context_manager.should_trim(self.history):
+                self.history = self.context_manager.trim_history(self.history)
+            
+            # Show token count
+            token_count = TokenCounter.count_messages(self.history)
+            print(f"History: {len(self.history)} messages, ~{token_count} tokens")
             print(f"{'='*60}")
             
             # Call the model
             print(f"🤖 Calling {self.provider.name()}...")
             response = self.provider.chat(
                 messages=self.history,
-                tools=self.tools.list_schemas()
+                tools=self.tools.list_schemas(),
+                temperature=temperature,  # From AGENTS.md
+                max_tokens=max_tokens      # From AGENTS.md
             )
             
             self.history.append(response)

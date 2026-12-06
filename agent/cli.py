@@ -31,6 +31,8 @@ console = Console()
 @click.option('--enable-permissions/--disable-permissions', default=True, help='Enable permission system (Phase 2)')
 @click.option('--enable-sandbox/--disable-sandbox', default=True, help='Enable command sandboxing (Phase 2)')
 @click.option('--enable-worktree/--disable-worktree', default=False, help='Enable git worktree isolation (Phase 2)')
+@click.option('--agents-file', default='AGENTS.md', help='Path to AGENTS.md configuration (Phase 3)')
+@click.option('--max-history-tokens', default=8000, help='Maximum tokens for history (Phase 3)')
 def main(
     task: Optional[str],
     model: str,
@@ -38,7 +40,9 @@ def main(
     workspace: str,
     enable_permissions: bool,
     enable_sandbox: bool,
-    enable_worktree: bool
+    enable_worktree: bool,
+    agents_file: str,
+    max_history_tokens: int
 ):
     """
     AI Agent - Autonomous task execution with LLMs.
@@ -46,12 +50,12 @@ def main(
     Usage:
         agent "read the README.md file"
         agent "fix the failing test in test_parser.py"
-        agent "create a new Python module for data validation"
+        agent --agents-file my-config.md   # Use AGENTS.md for config
         
-    Phase 2 Features:
-        --enable-permissions    Gate operations (default: enabled)
-        --enable-sandbox        Sandbox commands (default: enabled)
-        --enable-worktree       Git worktree isolation (default: disabled)
+    Features:
+        Phase 1: Core agent loop with Gemini
+        Phase 2: Permissions, sandbox, worktrees
+        Phase 3: AGENTS.md config, history trimming
     """
     # Load environment variables
     load_dotenv()
@@ -60,8 +64,15 @@ def main(
     os.chdir(workspace)
     
     # Banner
-    console.print("\n[bold cyan]🤖 AI Agent - Phase 2 (Safety & Isolation)[/bold cyan]")
+    console.print("\n[bold cyan]🤖 AI Agent - Phase 3 (Context Management)[/bold cyan]")
     console.print(f"[dim]Model: {model} | Max iterations: {max_iterations}[/dim]")
+    
+    # Check for AGENTS.md
+    agents_path = Path(workspace) / agents_file
+    if agents_path.exists():
+        console.print(f"[dim]Config: {agents_file} ✓[/dim]")
+    else:
+        console.print(f"[dim]Config: Default (no {agents_file})[/dim]")
     
     # Show safety features status
     safety_status = []
@@ -110,7 +121,9 @@ def main(
             max_iterations=max_iterations,
             enable_permissions=enable_permissions,
             enable_sandbox=enable_sandbox,
-            enable_worktree=enable_worktree
+            enable_worktree=enable_worktree,
+            agents_file=agents_file,
+            max_history_tokens=max_history_tokens
         )
         
         # Run the task
