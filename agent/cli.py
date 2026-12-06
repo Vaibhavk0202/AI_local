@@ -28,11 +28,17 @@ console = Console()
 @click.option('--model', default='gemini', help='Model provider (gemini, claude)')
 @click.option('--max-iterations', default=10, help='Maximum agent iterations')
 @click.option('--workspace', default='.', help='Workspace directory')
+@click.option('--enable-permissions/--disable-permissions', default=True, help='Enable permission system (Phase 2)')
+@click.option('--enable-sandbox/--disable-sandbox', default=True, help='Enable command sandboxing (Phase 2)')
+@click.option('--enable-worktree/--disable-worktree', default=False, help='Enable git worktree isolation (Phase 2)')
 def main(
     task: Optional[str],
     model: str,
     max_iterations: int,
-    workspace: str
+    workspace: str,
+    enable_permissions: bool,
+    enable_sandbox: bool,
+    enable_worktree: bool
 ):
     """
     AI Agent - Autonomous task execution with LLMs.
@@ -41,6 +47,11 @@ def main(
         agent "read the README.md file"
         agent "fix the failing test in test_parser.py"
         agent "create a new Python module for data validation"
+        
+    Phase 2 Features:
+        --enable-permissions    Gate operations (default: enabled)
+        --enable-sandbox        Sandbox commands (default: enabled)
+        --enable-worktree       Git worktree isolation (default: disabled)
     """
     # Load environment variables
     load_dotenv()
@@ -49,8 +60,27 @@ def main(
     os.chdir(workspace)
     
     # Banner
-    console.print("\n[bold cyan]🤖 AI Agent - Phase 1 MVP[/bold cyan]")
-    console.print(f"[dim]Model: {model} | Max iterations: {max_iterations}[/dim]\n")
+    console.print("\n[bold cyan]🤖 AI Agent - Phase 2 (Safety & Isolation)[/bold cyan]")
+    console.print(f"[dim]Model: {model} | Max iterations: {max_iterations}[/dim]")
+    
+    # Show safety features status
+    safety_status = []
+    if enable_permissions:
+        safety_status.append("[green]✓ Permissions[/green]")
+    else:
+        safety_status.append("[red]✗ Permissions[/red]")
+    
+    if enable_sandbox:
+        safety_status.append("[green]✓ Sandbox[/green]")
+    else:
+        safety_status.append("[red]✗ Sandbox[/red]")
+    
+    if enable_worktree:
+        safety_status.append("[green]✓ Worktree[/green]")
+    else:
+        safety_status.append("[dim]○ Worktree[/dim]")
+    
+    console.print(f"[dim]Safety: {' | '.join(safety_status)}[/dim]\n")
     
     # Get task from argument or prompt
     if not task:
@@ -75,7 +105,13 @@ def main(
             sys.exit(1)
         
         # Initialize agent loop
-        agent = AgentLoop(provider=provider, max_iterations=max_iterations)
+        agent = AgentLoop(
+            provider=provider,
+            max_iterations=max_iterations,
+            enable_permissions=enable_permissions,
+            enable_sandbox=enable_sandbox,
+            enable_worktree=enable_worktree
+        )
         
         # Run the task
         result = agent.run(task)

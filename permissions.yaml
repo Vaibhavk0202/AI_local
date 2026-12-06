@@ -1,0 +1,246 @@
+# Default Permission Rules for AI Agent
+#
+# Three permission levels:
+# - allow: Execute without asking
+# - ask: Prompt user for confirmation
+# - deny: Block completely
+#
+# Pattern format: "tool_name:argument_pattern"
+# Use * for wildcards
+
+rules:
+  # ========================================
+  # ALLOW - Safe read operations
+  # ========================================
+  
+  - pattern: "read_file:*"
+    action: allow
+    description: "Reading files is safe"
+  
+  - pattern: "list_files:*"
+    action: allow
+    description: "Listing files is safe"
+  
+  # ========================================
+  # ASK - Write operations
+  # ========================================
+  
+  - pattern: "write_file:*.py"
+    action: ask
+    description: "Writing Python files"
+  
+  - pattern: "write_file:*.md"
+    action: ask
+    description: "Writing documentation"
+  
+  - pattern: "write_file:*.txt"
+    action: ask
+    description: "Writing text files"
+  
+  - pattern: "write_file:*.json"
+    action: ask
+    description: "Writing config files"
+  
+  - pattern: "write_file:*.yaml"
+    action: ask
+    description: "Writing config files"
+  
+  # ========================================
+  # ASK - Safe shell commands
+  # ========================================
+  
+  - pattern: "run_command:ls*"
+    action: ask
+    description: "Listing files"
+  
+  - pattern: "run_command:dir*"
+    action: ask
+    description: "Listing files (Windows)"
+  
+  - pattern: "run_command:pwd*"
+    action: ask
+    description: "Show current directory"
+  
+  - pattern: "run_command:echo*"
+    action: ask
+    description: "Echo command"
+  
+  - pattern: "run_command:cat*"
+    action: ask
+    description: "Read file"
+  
+  - pattern: "run_command:grep*"
+    action: ask
+    description: "Search in files"
+  
+  - pattern: "run_command:find*"
+    action: ask
+    description: "Find files"
+  
+  - pattern: "run_command:python -m pytest*"
+    action: ask
+    description: "Run tests"
+  
+  - pattern: "run_command:pytest*"
+    action: ask
+    description: "Run tests"
+  
+  - pattern: "run_command:python *.py"
+    action: ask
+    description: "Run Python script"
+  
+  - pattern: "run_command:git status*"
+    action: ask
+    description: "Check git status"
+  
+  - pattern: "run_command:git diff*"
+    action: ask
+    description: "Show git diff"
+  
+  - pattern: "run_command:git log*"
+    action: ask
+    description: "Show git log"
+  
+  - pattern: "run_command:git branch*"
+    action: ask
+    description: "List branches"
+  
+  # ========================================
+  # DENY - System file writes
+  # ========================================
+  
+  - pattern: "write_file:/etc/*"
+    action: deny
+    description: "Cannot modify system files"
+  
+  - pattern: "write_file:/sys/*"
+    action: deny
+    description: "Cannot modify system files"
+  
+  - pattern: "write_file:/proc/*"
+    action: deny
+    description: "Cannot modify system files"
+  
+  - pattern: "write_file:C:\\Windows\\*"
+    action: deny
+    description: "Cannot modify Windows system files"
+  
+  - pattern: "write_file:C:\\Program Files\\*"
+    action: deny
+    description: "Cannot modify program files"
+  
+  # ========================================
+  # DENY - Sensitive file writes
+  # ========================================
+  
+  - pattern: "write_file:*/.ssh/*"
+    action: deny
+    description: "Cannot modify SSH keys"
+  
+  - pattern: "write_file:*/.env"
+    action: deny
+    description: "Cannot modify environment secrets"
+  
+  - pattern: "write_file:*/id_rsa*"
+    action: deny
+    description: "Cannot modify SSH keys"
+  
+  # ========================================
+  # DENY - Dangerous commands
+  # ========================================
+  
+  - pattern: "run_command:rm -rf /*"
+    action: deny
+    description: "Extremely dangerous - would delete root"
+  
+  - pattern: "run_command:rm -rf .*"
+    action: deny
+    description: "Dangerous recursive delete"
+  
+  - pattern: "run_command:rm -rf ~*"
+    action: deny
+    description: "Would delete home directory"
+  
+  - pattern: "run_command:del /s /q C:\\*"
+    action: deny
+    description: "Would delete C drive"
+  
+  - pattern: "run_command:format*"
+    action: deny
+    description: "Would format drive"
+  
+  - pattern: "run_command:dd if=*"
+    action: deny
+    description: "Dangerous disk operation"
+  
+  - pattern: "run_command:sudo*"
+    action: deny
+    description: "No sudo access"
+  
+  - pattern: "run_command:su *"
+    action: deny
+    description: "No su access"
+  
+  - pattern: "run_command:chmod 777*"
+    action: deny
+    description: "Unsafe permissions"
+  
+  - pattern: "run_command:curl * | sh"
+    action: deny
+    description: "Unsafe pipe to shell"
+  
+  - pattern: "run_command:wget * -O - | sh"
+    action: deny
+    description: "Unsafe pipe to shell"
+  
+  # ========================================
+  # DENY - Git dangerous operations
+  # ========================================
+  
+  - pattern: "run_command:git push --force*"
+    action: deny
+    description: "Force push is dangerous"
+  
+  - pattern: "run_command:git reset --hard*"
+    action: deny
+    description: "Hard reset loses changes"
+  
+  - pattern: "run_command:git clean -fd*"
+    action: deny
+    description: "Would delete untracked files"
+  
+  # ========================================
+  # ASK - Git write operations
+  # ========================================
+  
+  - pattern: "run_command:git add*"
+    action: ask
+    description: "Stage changes"
+  
+  - pattern: "run_command:git commit*"
+    action: ask
+    description: "Commit changes"
+  
+  - pattern: "run_command:git push*"
+    action: ask
+    description: "Push to remote"
+  
+  - pattern: "run_command:git checkout*"
+    action: ask
+    description: "Switch branch"
+  
+  - pattern: "run_command:git merge*"
+    action: ask
+    description: "Merge branches"
+  
+  # ========================================
+  # DEFAULT - Ask for unknown operations
+  # ========================================
+  
+  - pattern: "run_command:*"
+    action: ask
+    description: "Unknown command - requires approval"
+  
+  - pattern: "write_file:*"
+    action: ask
+    description: "Writing files requires approval"
