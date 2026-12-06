@@ -1,0 +1,161 @@
+"""
+File operation tools: read, write, search.
+"""
+
+import os
+from pathlib import Path
+from typing import Optional
+
+
+def read_file(path: str, start_line: Optional[int] = None, end_line: Optional[int] = None) -> str:
+    """
+    Read a file from disk.
+    
+    Args:
+        path: File path relative to workspace root
+        start_line: Optional starting line (1-indexed)
+        end_line: Optional ending line (1-indexed)
+    
+    Returns:
+        File contents or error message
+    """
+    try:
+        file_path = Path(path).resolve()
+        
+        if not file_path.exists():
+            return f"Error: File not found: {path}"
+        
+        if not file_path.is_file():
+            return f"Error: Path is not a file: {path}"
+        
+        with open(file_path, 'r', encoding='utf-8') as f:
+            lines = f.readlines()
+        
+        # Handle line range
+        if start_line is not None or end_line is not None:
+            start = (start_line - 1) if start_line else 0
+            end = end_line if end_line else len(lines)
+            lines = lines[start:end]
+        
+        content = ''.join(lines)
+        return f"Content of {path}:\n\n{content}"
+    
+    except UnicodeDecodeError:
+        return f"Error: Cannot read {path} (binary file or encoding issue)"
+    except Exception as e:
+        return f"Error reading {path}: {str(e)}"
+
+
+def write_file(path: str, content: str) -> str:
+    """
+    Write content to a file.
+    
+    Args:
+        path: File path relative to workspace root
+        content: Content to write
+    
+    Returns:
+        Success message or error
+    """
+    try:
+        file_path = Path(path).resolve()
+        
+        # Create parent directories if needed
+        file_path.parent.mkdir(parents=True, exist_ok=True)
+        
+        with open(file_path, 'w', encoding='utf-8') as f:
+            f.write(content)
+        
+        return f"Successfully wrote to {path}"
+    
+    except Exception as e:
+        return f"Error writing to {path}: {str(e)}"
+
+
+def list_files(directory: str = ".", pattern: Optional[str] = None) -> str:
+    """
+    List files in a directory.
+    
+    Args:
+        directory: Directory path relative to workspace root
+        pattern: Optional glob pattern (e.g., "*.py")
+    
+    Returns:
+        List of files or error message
+    """
+    try:
+        dir_path = Path(directory).resolve()
+        
+        if not dir_path.exists():
+            return f"Error: Directory not found: {directory}"
+        
+        if not dir_path.is_dir():
+            return f"Error: Path is not a directory: {directory}"
+        
+        # Get files
+        if pattern:
+            files = sorted(dir_path.glob(pattern))
+        else:
+            files = sorted(dir_path.iterdir())
+        
+        # Format output
+        result = [f"Files in {directory}:"]
+        for f in files:
+            prefix = "[D]" if f.is_dir() else "[F]"
+            result.append(f"{prefix} {f.name}")
+        
+        return "\n".join(result)
+    
+    except Exception as e:
+        return f"Error listing {directory}: {str(e)}"
+
+
+# JSON Schema definitions for the tools
+READ_FILE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "path": {
+            "type": "string",
+            "description": "Path to the file to read"
+        },
+        "start_line": {
+            "type": "integer",
+            "description": "Optional starting line number (1-indexed)"
+        },
+        "end_line": {
+            "type": "integer",
+            "description": "Optional ending line number (1-indexed)"
+        }
+    },
+    "required": ["path"]
+}
+
+WRITE_FILE_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "path": {
+            "type": "string",
+            "description": "Path to the file to write"
+        },
+        "content": {
+            "type": "string",
+            "description": "Content to write to the file"
+        }
+    },
+    "required": ["path", "content"]
+}
+
+LIST_FILES_SCHEMA = {
+    "type": "object",
+    "properties": {
+        "directory": {
+            "type": "string",
+            "description": "Directory to list files from (default: current directory)"
+        },
+        "pattern": {
+            "type": "string",
+            "description": "Optional glob pattern like '*.py' or '**/*.txt'"
+        }
+    },
+    "required": []
+}

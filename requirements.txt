@@ -1,0 +1,25 @@
+# Core dependencies
+google-genai>=0.2.0
+anthropic>=0.21.0
+pydantic>=2.6.0
+
+# Configuration & data
+pyyaml>=6.0.1
+python-dotenv>=1.0.0
+
+# Redis (your KeyLens build)
+redis>=5.0.0
+
+# MCP (for later phases)
+mcp>=0.1.0
+
+# Tree-sitter (for code parsing)
+tree-sitter>=0.21.0
+
+# Telemetry (for later phases)
+opentelemetry-api>=1.22.0
+opentelemetry-sdk>=1.22.0
+
+# CLI & UI
+click>=8.1.0
+rich>=13.7.0
