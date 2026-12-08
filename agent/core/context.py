@@ -48,7 +48,7 @@ class ContextManager:
     def __init__(
         self,
         agents_file: Optional[str] = "AGENTS.md",
-        max_history_tokens: int = 8000,
+        max_history_tokens: int = 24000,
         workspace_dir: Optional[str] = None
     ):
         """
@@ -62,6 +62,7 @@ class ContextManager:
         self.agents_file = agents_file
         self.max_history_tokens = max_history_tokens
         self.workspace_dir = workspace_dir or os.getcwd()
+        self.notes: List[str] = []  # working notes that survive history trimming
         
         # Load config if file exists
         self.config = self._load_config()
@@ -192,7 +193,9 @@ class ContextManager:
         if self.config.system_prompt:
             parts.append(self.config.system_prompt)
         else:
-            parts.append("You are a helpful AI agent that can read files, write files, and run commands to complete tasks.")
+            parts.append(("You are a helpful AI agent that can read files, write files, and run commands to complete tasks. "
+                         "Only use tools when the task actually requires them. For greetings, questions, and chat, "
+                         "reply directly in plain text without calling any tool."))
         
         # Add rules if present
         if self.config.rules:
@@ -230,41 +233,111 @@ class ContextManager:
         Returns:
             Trimmed message list
         """
-        # If history is short enough, return as-is
         total_tokens = self._count_tokens(messages)
-        
+
         if total_tokens <= self.max_history_tokens:
             return messages
-        
+
         print(f"\n📉 Trimming history: {total_tokens} tokens → target {self.max_history_tokens}")
-        
-        # If we have fewer messages than keep threshold, can't trim
-        if len(messages) <= (keep_first + keep_last):
-            print(f"   ⚠️  Cannot trim: only {len(messages)} messages")
+
+        # Drop the previous notes message; it is rebuilt below from self.notes
+        msgs = [m for m in messages if not self._is_notes(m)]
+
+        if len(msgs) <= (keep_first + keep_last):
+            print(f"   ⚠️  Cannot trim: only {len(msgs)} messages")
             return messages
-        
-        # Keep first and last messages
-        kept_messages = []
-        
-        # First N messages (system prompt, initial task)
-        kept_messages.extend(messages[:keep_first])
-        
-        # Add a summary marker for dropped messages
-        middle_count = len(messages) - keep_first - keep_last
-        summary = ChatMessage(
-            role="system",
-            content=f"[{middle_count} messages trimmed to save context]"
+
+        head = msgs[:keep_first]
+        body = msgs[keep_first:]
+
+        # Keep the last N messages, but never split a tool call from its result:
+        # if the tail would start with a tool result, pull its assistant message in too.
+        tail_start = max(0, len(body) - keep_last)
+        while tail_start > 0 and body[tail_start].tool_results:
+            tail_start -= 1
+        old, tail = body[:tail_start], body[tail_start:]
+
+        # Step 1: shrink old tool outputs but keep the conversation structure
+        shrunk = [self._shrink_message(m) for m in old]
+        candidate = head + ([self._notes_message()] if self.notes else []) + shrunk + tail
+        candidate = self._strip_thinking(candidate)
+        if self._count_tokens(candidate) <= self.max_history_tokens:
+            print(f"   ✓ Shortened old tool outputs ({self._count_tokens(candidate)} tokens)")
+            return candidate
+
+        # Step 2: drop old messages, but remember what happened as working notes
+        self._record_notes(old)
+        kept = self._strip_thinking(head + [self._notes_message()] + tail)
+        print(f"   ✓ Trimmed to {len(kept)} messages ({self._count_tokens(kept)} tokens), "
+              f"{len(old)} earlier messages summarised into notes")
+        return kept
+
+    # ---- working notes (what the agent already did, kept after trimming) ----
+
+    NOTES_PREFIX = "[Working notes"
+    MAX_NOTES = 60
+
+    @staticmethod
+    def _strip_thinking(messages: List[ChatMessage]) -> List[ChatMessage]:
+        """
+        Claude's thinking blocks are only valid in the conversation that produced them,
+        and trimming edits that conversation, so remove all of them after a trim.
+        """
+        cleaned = []
+        for msg in messages:
+            if msg.raw_content:
+                blocks = [b for b in msg.raw_content
+                          if b.get("type") not in ("thinking", "redacted_thinking")]
+                msg = msg.model_copy(update={"raw_content": blocks or None})
+            cleaned.append(msg)
+        return cleaned
+
+    def _is_notes(self, msg: ChatMessage) -> bool:
+        return bool(msg.content) and msg.content.startswith(self.NOTES_PREFIX)
+
+    def _notes_message(self) -> ChatMessage:
+        lines = self.notes[-self.MAX_NOTES:]
+        return ChatMessage(
+            role="user",
+            content=(
+                f"{self.NOTES_PREFIX} - earlier steps were removed from the conversation to save space. "
+                "These are the things you already did. Do not repeat them unless you need the full "
+                "content again.]\n" + "\n".join(lines)
+            )
         )
-        kept_messages.append(summary)
-        
-        # Last N messages (recent context)
-        kept_messages.extend(messages[-keep_last:])
-        
-        new_total = self._count_tokens(kept_messages)
-        print(f"   ✓ Trimmed to {len(kept_messages)} messages ({new_total} tokens)")
-        
-        return kept_messages
-    
+
+    def _shrink_message(self, msg: ChatMessage, limit: int = 300) -> ChatMessage:
+        """Shorten long tool outputs in a message (structure is unchanged)."""
+        if not msg.tool_results:
+            return msg
+        results = []
+        for tr in msg.tool_results:
+            out = str(tr.get("output", ""))
+            if len(out) > limit:
+                out = out[:limit] + f"\n... [{len(out) - limit} more characters removed to save space]"
+            results.append({**tr, "output": out})
+        return msg.model_copy(update={"tool_results": results})
+
+    def _record_notes(self, old: List[ChatMessage]) -> None:
+        """Turn dropped messages into one-line notes: tool(args) -> result snippet."""
+        calls = {}
+        for m in old:
+            for tc in (m.tool_calls or []):
+                calls[tc.get("id")] = tc
+            for tr in (m.tool_results or []):
+                tc = calls.get(tr.get("tool_call_id"), {})
+                name = tr.get("name") or tc.get("name", "tool")
+                args = ", ".join(f"{k}={str(v)[:60]!r}" for k, v in (tc.get("arguments") or {}).items())
+                snippet = " ".join(str(tr.get("output", "")).split())[:160]
+                line = f"- {name}({args}) -> {snippet}"
+                if line not in self.notes:
+                    self.notes.append(line)
+            if m.role == "assistant" and m.content and not m.tool_calls:
+                line = f"- you said: {' '.join(m.content.split())[:160]}"
+                if line not in self.notes:
+                    self.notes.append(line)
+        self.notes = self.notes[-self.MAX_NOTES:]
+
     def _count_tokens(self, messages: List[ChatMessage]) -> int:
         """
         Estimate token count for messages.

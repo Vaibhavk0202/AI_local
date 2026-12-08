@@ -17,6 +17,8 @@ except ImportError:
     sys.exit(1)
 
 from .models.gemini import GeminiProvider
+from .models.cloudflare import CloudflareProvider
+from .models.anthropic_provider import ClaudeProvider
 from .core.loop import AgentLoop
 
 
@@ -25,14 +27,14 @@ console = Console()
 
 @click.command()
 @click.argument('task', required=False)
-@click.option('--model', default='gemini', help='Model provider (gemini, claude)')
+@click.option('--model', default='gemini', help='Model provider (gemini, cloudflare, claude)')
 @click.option('--max-iterations', default=10, help='Maximum agent iterations')
 @click.option('--workspace', default='.', help='Workspace directory')
 @click.option('--enable-permissions/--disable-permissions', default=True, help='Enable permission system (Phase 2)')
 @click.option('--enable-sandbox/--disable-sandbox', default=True, help='Enable command sandboxing (Phase 2)')
 @click.option('--enable-worktree/--disable-worktree', default=False, help='Enable git worktree isolation (Phase 2)')
 @click.option('--agents-file', default='AGENTS.md', help='Path to AGENTS.md configuration (Phase 3)')
-@click.option('--max-history-tokens', default=8000, help='Maximum tokens for history (Phase 3)')
+@click.option('--max-history-tokens', default=24000, help='Maximum tokens for history (Phase 3)')
 def main(
     task: Optional[str],
     model: str,
@@ -107,10 +109,10 @@ def main(
         # Initialize provider
         if model == 'gemini':
             provider = GeminiProvider()
+        elif model == 'cloudflare':
+            provider = CloudflareProvider()
         elif model == 'claude':
-            # Will implement in Phase 6
-            console.print("[red]Claude not yet implemented. Use --model gemini[/red]")
-            sys.exit(1)
+            provider = ClaudeProvider()
         else:
             console.print(f"[red]Unknown model: {model}[/red]")
             sys.exit(1)
@@ -135,7 +137,7 @@ def main(
         console.print(f"\n[red]Configuration Error:[/red] {e}")
         console.print("\n[yellow]Setup Instructions:[/yellow]")
         console.print("1. Copy .env.example to .env")
-        console.print("2. Add your GEMINI_API_KEY (get from https://aistudio.google.com/app/apikey)")
+        console.print("2. Add the key for your model (see .env.example)")
         sys.exit(1)
     
     except KeyboardInterrupt:

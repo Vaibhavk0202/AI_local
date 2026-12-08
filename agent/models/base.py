@@ -13,6 +13,10 @@ class ChatMessage(BaseModel):
     content: str
     tool_calls: Optional[List[Dict[str, Any]]] = None
     tool_results: Optional[List[Dict[str, Any]]] = None
+    # Provider-specific blocks to send back unchanged (Claude thinking blocks)
+    raw_content: Optional[List[Dict[str, Any]]] = None
+    # True when content describes an API failure, not an answer from the model
+    error: bool = False
 
 
 class ToolCall(BaseModel):

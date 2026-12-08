@@ -330,3 +330,84 @@ if __name__ == "__main__":
         import traceback
         traceback.print_exc()
         sys.exit(1)
+
+
+def _tool_conversation(n_steps: int, output_size: int = 2000):
+    """A realistic history: system, task, then n assistant tool-call / tool-result pairs."""
+    msgs = [
+        ChatMessage(role="system", content="You are an agent."),
+        ChatMessage(role="user", content="Task: review the project"),
+    ]
+    for i in range(n_steps):
+        msgs.append(ChatMessage(
+            role="assistant", content="",
+            tool_calls=[{"id": f"c{i}", "name": "read_file", "arguments": {"path": f"file{i}.py"}}]
+        ))
+        msgs.append(ChatMessage(
+            role="user", content="",
+            tool_results=[{"tool_call_id": f"c{i}", "name": "read_file", "output": f"Content of file{i}.py\n" + "x" * output_size}]
+        ))
+    return msgs
+
+
+def test_trim_keeps_tool_pairs_and_notes():
+    """Trimming never orphans a tool result, and dropped steps become working notes."""
+    msgs = _tool_conversation(15)
+    cm = ContextManager(max_history_tokens=1500)
+    trimmed = cm.trim_history(msgs, keep_first=2, keep_last=4)
+
+    # every tool result must be preceded somewhere by its assistant tool call
+    seen_calls = set()
+    for m in trimmed:
+        for tc in (m.tool_calls or []):
+            seen_calls.add(tc["id"])
+        for tr in (m.tool_results or []):
+            assert tr["tool_call_id"] in seen_calls, "orphaned tool result after trimming"
+
+    assert trimmed[0].role == "system" and "Task:" in trimmed[1].content
+    notes = [m for m in trimmed if m.content.startswith("[Working notes")]
+    assert len(notes) == 1
+    assert "read_file(path='file0.py')" in notes[0].content, "early steps should be remembered"
+    assert "file14.py" in str(trimmed[-2].tool_calls) or "file14.py" in str(trimmed[-1].tool_results)
+    assert TokenCounter.count_messages(trimmed) < TokenCounter.count_messages(msgs)
+
+
+def test_trim_shrinks_before_dropping():
+    """If shortening old tool outputs is enough, no message is dropped."""
+    msgs = _tool_conversation(6, output_size=4000)
+    cm = ContextManager(max_history_tokens=4000)
+    trimmed = cm.trim_history(msgs, keep_first=2, keep_last=4)
+    assert len(trimmed) == len(msgs), "messages should be kept, only outputs shortened"
+    assert not cm.notes
+    assert TokenCounter.count_messages(trimmed) <= 4000
+
+
+def test_trim_twice_keeps_single_notes_message():
+    msgs = _tool_conversation(12)
+    cm = ContextManager(max_history_tokens=1500)
+    once = cm.trim_history(msgs, keep_first=2, keep_last=4)
+    twice = cm.trim_history(once + _tool_conversation(6)[2:], keep_first=2, keep_last=4)
+    assert sum(1 for m in twice if m.content.startswith("[Working notes")) == 1
+
+
+def test_claude_message_conversion():
+    """Our history converts to valid Anthropic messages (no network needed)."""
+    from agent.models.anthropic_provider import ClaudeProvider
+    p = ClaudeProvider(api_key="test-key")
+    history = [
+        ChatMessage(role="system", content="You are an agent."),
+        ChatMessage(role="user", content="fix the bug"),
+        ChatMessage(role="assistant", content="", tool_calls=[
+            {"id": "call_1", "name": "read_file", "arguments": {"path": "a.py"}}]),
+        ChatMessage(role="user", content="", tool_results=[
+            {"tool_call_id": "call_1", "name": "read_file", "output": "print(1)"}]),
+        ChatMessage(role="user", content="[Working notes - earlier steps...]"),  # consecutive user turn
+        ChatMessage(role="assistant", content="Done."),
+    ]
+    system, msgs = p._convert_messages(history)
+    assert system == "You are an agent."
+    assert [m["role"] for m in msgs] == ["user", "assistant", "user", "assistant"]
+    assert msgs[1]["content"][0]["type"] == "tool_use"
+    assert msgs[2]["content"][0]["type"] == "tool_result"      # results first
+    assert msgs[2]["content"][1]["type"] == "text"
+    assert msgs[2]["content"][0]["tool_use_id"] == "call_1"

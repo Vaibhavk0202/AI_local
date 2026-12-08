@@ -23,3 +23,6 @@ opentelemetry-sdk>=1.22.0
 # CLI & UI
 click>=8.1.0
 rich>=13.7.0
+
+# Testing
+pytest>=8.0.0
