@@ -13,6 +13,8 @@ from pathlib import Path
 import fnmatch
 import yaml
 
+from ..tools.paths import is_inside, is_secret_path
+
 
 PermissionLevel = Literal["allow", "ask", "deny"]
 
@@ -67,12 +69,21 @@ class PermissionManager:
     """
     Manages permission rules and checks tool calls.
     
-    Rules are checked in order. First matching rule wins.
+    Order of checks: secrets and deny rules always win; then the risk tiers
+    (outside the project asks, edits inside an isolated worktree are allowed);
+    then the first matching rule.
     """
-    
-    def __init__(self, rules_file: Optional[str] = None):
+
+    def __init__(
+        self,
+        rules_file: Optional[str] = None,
+        workspace_root: Optional[str] = None,
+        auto_allow_edits: bool = False
+    ):
         self.rules: List[PermissionRule] = []
         self.user_responses: Dict[str, bool] = {}  # Cache user responses
+        self.workspace_root = workspace_root    # None = no inside/outside check
+        self.auto_allow_edits = auto_allow_edits  # only safe inside an isolated worktree
         
         # Load rules from file or use defaults
         if rules_file and Path(rules_file).exists():
@@ -85,6 +96,9 @@ class PermissionManager:
         # ALLOW - Safe read operations
         self.add_rule("read_file:*", "allow", "Reading files is safe")
         self.add_rule("list_files:*", "allow", "Listing files is safe")
+        self.add_rule("search_code:*", "allow", "Searching code is safe")
+        self.add_rule("repo_map:*", "allow", "Outlining code is safe")
+        self.add_rule("remember:*", "allow", "Only writes to .agent/memory.md")
         
         # ASK - Write operations
         self.add_rule("write_file:*.py", "ask", "Writing Python files")
@@ -155,6 +169,11 @@ class PermissionManager:
     
     def add_rule(self, pattern: str, action: PermissionLevel, description: str = ""):
         """Add a permission rule."""
+        if action not in ("allow", "ask", "deny"):
+            raise ValueError(
+                f"Invalid permission action {action!r} for rule {pattern!r} "
+                f"(must be 'allow', 'ask' or 'deny')"
+            )
         rule = PermissionRule(pattern, action, description)
         self.rules.append(rule)
     
@@ -187,12 +206,53 @@ class PermissionManager:
         Returns:
             (is_allowed, reason) tuple
         """
-        # Find matching rule
+        # edit_file / run_tests reuse the write_file / run_command rules
+        # (same path / command checks, same deny lists)
+        match_name, match_args = tool_name, arguments
+        if tool_name == "edit_file":
+            match_name = "write_file"
+        elif tool_name == "run_tests":
+            match_name = "run_command"
+            match_args = {"command": arguments.get("command") or "python -m pytest -x -q"}
+        
+        # The path this call touches, if it is a file tool
+        raw_path = None
+        if match_name in ("read_file", "write_file"):
+            raw_path = arguments.get("path")
+        elif tool_name in ("list_files", "search_code", "repo_map"):
+            raw_path = arguments.get("directory") or "."
+        resolved = Path(raw_path).expanduser().resolve() if raw_path else None
+
+        if resolved is not None:
+            if is_secret_path(raw_path) or is_secret_path(resolved):
+                return False, "Secret files (.env, private keys) are off limits to the agent"
+            if match_name == "write_file" and ".git" in resolved.parts:
+                return False, "Cannot modify git internals"
+
+        # A matching deny rule always wins, even if an earlier allow/ask rule also
+        # matches. Paths are checked as written and fully resolved ('..' tricks).
+        variants = [match_args]
+        if resolved is not None and match_name in ("read_file", "write_file"):
+            variants.append({**match_args, "path": str(resolved)})
         matched_rule = None
         for rule in self.rules:
-            if rule.matches(tool_name, arguments):
+            if rule.action == "deny" and any(rule.matches(match_name, v) for v in variants):
                 matched_rule = rule
                 break
+
+        # Risk tiers based on where the path is
+        if matched_rule is None and resolved is not None and self.workspace_root:
+            if not is_inside(resolved, self.workspace_root):
+                matched_rule = PermissionRule(f"{match_name}:*", "ask", "Outside the project folder")
+            elif match_name == "write_file" and self.auto_allow_edits:
+                return True, None
+
+        # Otherwise the first matching rule wins
+        if matched_rule is None:
+            for rule in self.rules:
+                if rule.matches(match_name, match_args):
+                    matched_rule = rule
+                    break
         
         # No rule matched - deny by default (safe)
         if not matched_rule:

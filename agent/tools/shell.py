@@ -4,6 +4,7 @@ Shell command execution tool.
 
 import subprocess
 import os
+import re
 from typing import Optional
 
 # Import sandbox for Phase 2
@@ -49,6 +50,8 @@ def run_command(
             shell=shell,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=timeout
         )
         
@@ -92,6 +95,27 @@ def run_command_sandboxed(
     """
     if not SANDBOX_AVAILABLE:
         return "Error: Sandbox not available. Install Phase 2 dependencies."
+    
+    # Commands already run inside PowerShell on Windows. Models often wrap them in
+    # `powershell -Command "..."`, which fails in the sandbox, so unwrap it.
+    if os.name == 'nt':
+        m = re.match(
+            r'^\s*(?:powershell|pwsh)(?:\.exe)?\s+(?:-\w+\s+)*-Command\s+(["\'])(.*)\1\s*$',
+            command, re.IGNORECASE | re.DOTALL
+        )
+        if m:
+            command = m.group(2)
+
+    # Models sometimes send timeout as a string and a cwd that doesn't exist here
+    try:
+        timeout = int(timeout)
+    except (TypeError, ValueError):
+        timeout = 30
+    timeout = max(1, min(timeout, 600))  # models sometimes ask for absurd timeouts
+    if cwd:
+        cwd = os.path.expanduser(cwd.replace('\\\\', '\\'))
+        if not os.path.isdir(cwd):
+            cwd = None
     
     try:
         # Create sandbox

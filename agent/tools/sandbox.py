@@ -148,6 +148,8 @@ class Sandbox:
                 env=safe_env,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=self.timeout
             )
             
@@ -223,6 +225,8 @@ class Sandbox:
                 docker_cmd,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=self.timeout
             )
             
@@ -281,6 +285,12 @@ class Sandbox:
                 'PROGRAMFILES': os.environ.get('PROGRAMFILES', ''),
                 'USERPROFILE': os.environ.get('USERPROFILE', ''),
             })
+            # Needed so commands like `python`/`git` resolve and run (PATHEXT especially)
+            for key in ('PATHEXT', 'COMSPEC', 'SYSTEMDRIVE', 'PROGRAMDATA',
+                        'TEMP', 'TMP', 'APPDATA', 'LOCALAPPDATA',
+                        'PROGRAMFILES(X86)', 'PROCESSOR_ARCHITECTURE'):
+                if key in os.environ:
+                    safe_env[key] = os.environ[key]
         
         # Add custom env vars (but filter dangerous ones)
         if custom_env:

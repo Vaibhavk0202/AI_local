@@ -6,6 +6,8 @@ import os
 from pathlib import Path
 from typing import Optional
 
+MAX_READ_CHARS = 10000
+
 
 def read_file(path: str, start_line: Optional[int] = None, end_line: Optional[int] = None) -> str:
     """
@@ -23,21 +25,33 @@ def read_file(path: str, start_line: Optional[int] = None, end_line: Optional[in
         file_path = Path(path).resolve()
         
         if not file_path.exists():
-            return f"Error: File not found: {path}"
-        
+            return (f"Error: File not found: {path} (looked in {file_path}). "
+                    f"Paths are relative to the working directory: {Path.cwd()}")
+
         if not file_path.is_file():
             return f"Error: Path is not a file: {path}"
-        
+
         with open(file_path, 'r', encoding='utf-8') as f:
             lines = f.readlines()
         
         # Handle line range
-        if start_line is not None or end_line is not None:
-            start = (start_line - 1) if start_line else 0
-            end = end_line if end_line else len(lines)
-            lines = lines[start:end]
-        
-        content = ''.join(lines)
+        total = len(lines)
+        first = max(start_line or 1, 1)
+        lines = lines[first - 1:end_line if end_line else total]
+
+        # Cap the size, cutting on a line boundary so the model can ask for the rest
+        shown, size = [], 0
+        for line in lines:
+            if shown and size + len(line) > MAX_READ_CHARS:
+                break
+            shown.append(line)
+            size += len(line)
+
+        content = ''.join(shown)
+        if len(shown) < len(lines):
+            last = first + len(shown) - 1
+            content += (f"\n[Showing lines {first}-{last} of {total}. "
+                        f"Call read_file with start_line={last + 1} to continue.]")
         return f"Content of {path}:\n\n{content}"
     
     except UnicodeDecodeError:
@@ -100,9 +114,18 @@ def list_files(directory: str = ".", pattern: Optional[str] = None) -> str:
         
         # Format output
         result = [f"Files in {directory}:"]
+        skip = {".git", "__pycache__", "node_modules", ".venv", ".pytest_cache"}
+        shown = 0
         for f in files:
+            rel = f.relative_to(dir_path)
+            if any(part in skip for part in rel.parts):
+                continue
             prefix = "[D]" if f.is_dir() else "[F]"
-            result.append(f"{prefix} {f.name}")
+            result.append(f"{prefix} {rel.as_posix()}")
+            shown += 1
+            if shown >= 300:
+                result.append("... (truncated at 300 entries, use a narrower pattern)")
+                break
         
         return "\n".join(result)
     

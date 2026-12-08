@@ -49,6 +49,17 @@ agent/
 
 **See:** `PHASE2_README.md` for full documentation
 
+## Phase 3: Context Management ✅
+
+**Status:** Complete  
+**Features:**
+- ✅ AGENTS.md configuration format
+- ✅ Automatic history trimming
+- ✅ Token counting and management
+- ✅ Configurable system prompts and rules
+
+**See:** `PHASE3_README.md` for full documentation
+
 ## Setup
 
 ### 1. Install dependencies
